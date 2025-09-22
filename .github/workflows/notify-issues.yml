@@ -1,0 +1,61 @@
+name: Notify Project Issues & PRs
+
+on:
+  schedule:
+    - cron: "0 9 * * *" # 毎日9時 (UTC基準なのでJSTは調整必要)
+  workflow_dispatch:
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch project issues & PRs
+        id: fetch
+        run: |
+          query='
+          query {
+            node(id: "${{ secrets.PROJECT_ID }}") {
+              ... on ProjectV2 {
+                title
+                items(first: 50) {
+                  nodes {
+                    content {
+                      ... on Issue {
+                        __typename
+                        title
+                        number
+                        state
+                        url
+                        repository { nameWithOwner }
+                      }
+                      ... on PullRequest {
+                        __typename
+                        title
+                        number
+                        state
+                        url
+                        repository { nameWithOwner }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }'
+
+          items=$(gh api graphql -f query="$query" \
+            --jq '.data.node.items.nodes[].content | select(.state=="OPEN") | "- [\(__typename)] \(.repository.nameWithOwner)#\(.number): \(.title) (\(.url))"')
+
+          if [ -z "$items" ]; then
+            echo "message=✅ 未完了のIssue/PRはありません" >> $GITHUB_ENV
+          else
+            echo "message=🔔 未完了のIssue/PR一覧%0A$items" >> $GITHUB_ENV
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Notify to Discord
+        run: |
+          curl -H "Content-Type: application/json" \
+               -d "{\"content\":\"${{ env.message }}\"}" \
+               ${{ secrets.DISCORD_WEBHOOK_URL }}
